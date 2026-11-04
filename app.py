@@ -71,71 +71,94 @@ def generate_all_texts(residents_input):
 
     client = anthropic.Anthropic(api_key=api_key)
 
-    import random
+    # 記録の決まり（らっきー資料 注5・注6 に準拠）
+    # - 事実は職員、文章化と点検はAI
+    # - 職員の言葉に無い出来事・数字・体調・気分・支援を足さない
+    # - 職員がいない時間（日中の作業所など）の様子を見たように書かない
+    # - AIが止まっても記録は止めない（整えられない時は職員の言葉のまま残す）
+    NO_RECORD = "（職員からの記録なし）"
 
-    openings = [
-        "起床後、", "本日は起床後、", "朝起きられた後、", "本日は朝から", "起床されると、",
-        "本日は予定通り", "朝食を済ませた後、", "本日は日中、", "起床し身支度を整えた後、", "本日は活動的に",
-    ]
-    afternoon_focuses = [
-        "帰宅後は自室で静かに読書などをして過ごされ",
-        "帰宅後はリビングで他の入居者と談笑しながらくつろがれ",
-        "帰宅後は特に外出することなくホーム内でゆったりと過ごされ",
-        "帰宅後はテレビを観るなどして自分のペースでリラックスされ",
-        "帰宅後は少し休憩を取られてから趣味の時間を楽しまれ",
-        "帰宅後は洗濯や身の回りの整理をこなされ",
-        "帰宅後はスタッフと会話を楽しみながら過ごされ",
-        "帰宅後は音楽を聴くなどして穏やかに過ごされ",
-    ]
-    closings = [
-        "夕食もしっかり召し上がり、入浴を済ませて就寝されました。",
-        "食事・服薬ともに問題なく、そのまま静かに就寝されました。",
-        "体調を崩される様子もなく、日課を滞りなくこなして就寝されました。",
-        "気分も安定しており、穏やかな様子で一日を終えられました。",
-        "特段の変化もなく、いつも通りの落ち着いた様子で就寝されました。",
-        "夜も特に問題なく過ごされ、早めにお休みになりました。",
-    ]
+    results = []
+    for r in residents_input:
+        staff_words = (r.get("staff_words") or "").strip()
 
-    residents_info = ""
-    for i, r in enumerate(residents_input, 1):
-        context = [f"昼間活動：{r['activity']}", f"体調：{r['condition']}"]
-        meal_issues = [t for t, ok in r["meal"].items() if not ok]
-        med_issues = [t for t, ok in r["med"].items() if not ok]
-        if meal_issues:
-            context.append(f"食事未摂取：{'/'.join(meal_issues)}")
-        if med_issues:
-            context.append(f"服薬未：{'/'.join(med_issues)}")
-        hint = f"（書き出しヒント：『{random.choice(openings)}』／午後の表現ヒント：『{random.choice(afternoon_focuses)}』／締めのヒント：『{random.choice(closings)}』※そのまま使わず自然にアレンジしてよい）"
-        residents_info += f"\n【{i}人目：{r['name']}さん】\n" + "\n".join(context) + f"\n{hint}\n"
+        # 職員の言葉が無い時はAIに書かせない（空欄を作文で埋めない）
+        if not staff_words:
+            results.append({"text": NO_RECORD, "missing": "職員の言葉が入力されていません。記録漏れか、特記なしかを確認してください。", "mapping": ""})
+            continue
 
-    prompt = f"""グループホームの日報「本日の様子」欄の文章を、入居者ごとに書いてください。
+        facts = [f"体調（職員の選択）：{r['condition']}", f"昼間活動（職員の選択）：{r['activity']}"]
+        meal_ng = [t for t, ok in r["meal"].items() if not ok]
+        med_ng = [t for t, ok in r["med"].items() if not ok]
+        if meal_ng:
+            facts.append(f"食事で×の時間：{'/'.join(meal_ng)}")
+        if med_ng:
+            facts.append(f"服薬で×の時間：{'/'.join(med_ng)}")
 
-{residents_info}
+        prompt = f"""あなたは障害福祉（グループホーム）の記録の文を整える係です。
+次の「職員の言葉」を、日報の《本日の様子》の文に整えてください。
 
-要件：
-- 各入居者の文章の**書き出し・言い回し・語順・文構成をすべて変える**こと。テンプレートの使い回しは厳禁
-- ヒントはあくまで参考。同じ表現を複数人に使い回さない
-- 1人あたり3〜5文、敬体（〜されました、〜いたしました、〜されていました等）だが文末表現にもバリエーションを持たせる
-- 活動内容→午後・帰宅後の様子→体調・気分→就寝、の流れは保ちつつ、順序や重み付けは人によって変えてよい
-- 食事・服薬に×があれば自然に触れる、全て○なら無理に触れない
-- 出力形式：各人の文章を「===」で区切って順番に出力（名前・見出し不要）
+守ること
+- 職員の言葉に無い出来事・数字・体調・気持ち・支援を足さない
+- 「定期的」「継続して」「いつも」「その都度」「増えてきた」などは、職員の言葉に無ければ使わない
+- 職員がいない時間（日中の作業所・通所先など）の様子を、見たように書かない
+- 曜日や予定から事実を作らない
+- 分からない事は書かない。足りない事は、文とは別に「足りない事」として挙げる
+- 言い回し・敬語（〜されました等）・句読点を整えるだけにする。決まり文句で水増ししない
+- 利用者は「ご本人」と書き、名前は出さない
+
+参考（職員が画面で選んだ値。文に入れてよいのは×がある時だけ）：
+{chr(10).join(facts)}
+
+職員の言葉：
+{staff_words}
+
+出す物（この形で。見出しの行はそのまま書く）
+【整えた文】
+（ここに文）
+【対応】
+（整えた文の各部分が、職員の言葉のどこから来たか。箇条書き）
+【足りない事】
+（無ければ「なし」）
 """
+        try:
+            msg = client.messages.create(
+                model="claude-sonnet-4-5",
+                max_tokens=1024,
+                temperature=0.2,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            out = msg.content[0].text
+            text = _section(out, "整えた文") or staff_words
+            mapping = _section(out, "対応")
+            missing = _section(out, "足りない事")
+            if missing.strip() in ("なし", "（なし）", "無し"):
+                missing = ""
+            results.append({"text": text, "missing": missing, "mapping": mapping})
+        except Exception as e:
+            # AIが止まっても記録は止めない
+            results.append({"text": staff_words, "missing": f"文の整形に失敗したため、職員の言葉をそのまま載せています（{e}）", "mapping": ""})
 
-    msg = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=1536,
-        temperature=1.0,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    return results
 
-    texts = msg.content[0].text.strip().split("===")
-    texts = [t.strip() for t in texts if t.strip()]
 
-    # 人数に合わせて補完
-    while len(texts) < len(residents_input):
-        texts.append("本日は終日穏やかにお過ごしになりました。体調・服薬ともに問題なく、就寝されました。")
+def _section(out, label):
+    """AIの出力から【label】の中身を取り出す"""
+    import re
+    m = re.search(rf"【{label}】\s*(.*?)(?=\n【|\Z)", out, re.S)
+    return m.group(1).strip() if m else ""
 
-    return texts
+
+def find_repeated_sentences(texts, min_len=15):
+    """同じ文が複数の利用者に並んでいないかを点検（資料 第1部4「守っている2つの線」）"""
+    import re
+    seen = {}
+    for name, t in texts:
+        for s in re.split(r"[。\n]", t):
+            s = s.strip()
+            if len(s) >= min_len:
+                seen.setdefault(s, set()).add(name)
+    return [(s, sorted(n)) for s, n in seen.items() if len(n) > 1]
 
 
 def build_pdf(date_obj, weekday, cfg, residents_data, special):
@@ -371,6 +394,14 @@ with st.form(f"report_form_{home_name}"):
             med_n = dc2.checkbox("昼 ", value=med_default_n, key=f"dn_{home_name}_{name}")
             med_e = dc3.checkbox("夕 ", value=True, key=f"de_{home_name}_{name}")
 
+        staff_words = st.text_area(
+            "職員の言葉（実際に見たこと・聞いたこと・した支援をそのまま）",
+            value="",
+            height=90,
+            placeholder="例：帰宅後、作業所で褒められたと嬉しそうに話された。夕食は半分残した。21時に就寝の声かけ。",
+            key=f"words_{home_name}_{name}",
+        )
+
         residents_input.append({
             "name": name,
             "condition": condition,
@@ -378,6 +409,7 @@ with st.form(f"report_form_{home_name}"):
             "recorder": recorder,
             "meal": {"朝": meal_m, "昼": meal_n, "夕": meal_e},
             "med": {"朝": med_m, "昼": med_n, "夕": med_e},
+            "staff_words": staff_words,
         })
         st.markdown("---")
 
@@ -386,29 +418,43 @@ with st.form(f"report_form_{home_name}"):
 
 if submitted:
     weekday = WEEKDAYS[report_date.weekday()]
-    with st.spinner("Claude が本日の様子を生成中..."):
-        texts = generate_all_texts(residents_input)
-        for r, text in zip(residents_input, texts):
-            r["generated_text"] = text
+    with st.spinner("職員の言葉を日報の文に整えています..."):
+        results = generate_all_texts(residents_input)
+        for r, res in zip(residents_input, results):
+            r["generated_text"] = res["text"]
+            r["missing"] = res["missing"]
+            r["mapping"] = res["mapping"]
+    st.session_state["gen_id"] = st.session_state.get("gen_id", 0) + 1
     st.session_state["generated"] = residents_input
     st.session_state["report_date"] = report_date
     st.session_state["special"] = special
     st.session_state["home_name"] = home_name
 
 if "generated" in st.session_state and st.session_state.get("home_name") == home_name:
-    st.success("生成完了！文章を確認・編集してからPDFをダウンロードしてください。")
+    st.success("整形完了！職員の言葉と見比べて、足りない所・違う所があれば直してからPDFをダウンロードしてください。")
 
+    gen_id = st.session_state.get("gen_id", 0)
     edited_residents = []
     for r in st.session_state["generated"]:
         edited_text = st.text_area(
             f"{r['name']} さん　本日の様子",
             value=r["generated_text"],
             height=120,
-            key=f"edit_{home_name}_{r['name']}",
+            key=f"edit_{home_name}_{r['name']}_{gen_id}",
         )
+        if r.get("missing"):
+            st.warning(f"足りない事：{r['missing']}")
+        if r.get("mapping"):
+            with st.expander("職員の言葉との対応を見る"):
+                st.markdown(r["mapping"])
         r_copy = dict(r)
         r_copy["generated_text"] = edited_text
         edited_residents.append(r_copy)
+
+    # 点検：同じ文が複数の利用者に並んでいないか
+    repeats = find_repeated_sentences([(r["name"], r["generated_text"]) for r in edited_residents])
+    for s, names in repeats:
+        st.error(f"同じ文が複数の方に入っています（{'・'.join(names)}）：「{s}」")
 
     report_date = st.session_state["report_date"]
     weekday = WEEKDAYS[report_date.weekday()]
