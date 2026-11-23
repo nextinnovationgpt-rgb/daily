@@ -63,7 +63,46 @@ HOME_CONFIG = {
 DRIVE_BASE_STR = "/Users/maruyamashunya/Library/CloudStorage/GoogleDrive-nextinnovation.gpt@gmail.com/マイドライブ/グループホームフォルダ"
 
 
-def generate_all_texts(residents_input):
+def load_plans():
+    """個別支援計画（具体的到達目標・本人の役割・支援内容）を読む。
+    計画には個人の健康情報が含まれるため、公開リポジトリには置かず
+    Streamlit の Secrets（PLANS_JSON）か、git管理外の plans.json から読む。"""
+    import json, os
+    raw = ""
+    try:
+        raw = st.secrets.get("PLANS_JSON", "")
+    except Exception:
+        raw = ""
+    if not raw and os.path.exists("plans.json"):
+        raw = open("plans.json", encoding="utf-8").read()
+    try:
+        return json.loads(raw) if raw else {}
+    except Exception:
+        return {}
+
+
+def plan_for(plans, name, date_obj):
+    """その日付が支援期間に入っている計画を返す（無ければNone）"""
+    d = date_obj.isoformat()
+    for p in plans.get(name, []):
+        if p["start"] <= d <= p["end"]:
+            return p
+    return None
+
+
+def plan_words(p):
+    if not p:
+        return ""
+    lines = [f"短期目標：{p.get('short','')}"]
+    for i, g in enumerate(p["goals"], 1):
+        lines.append(f"目標{i}：{g['goal']}")
+        lines.append(f"　本人の役割：{g['role']}")
+        for sp in g["support"]:
+            lines.append(f"　支援内容：{sp}")
+    return "\n".join(lines)
+
+
+def generate_all_texts(residents_input, report_date=None):
     api_key = st.secrets.get("ANTHROPIC_API_KEY", "")
     if not api_key:
         import os
@@ -78,9 +117,11 @@ def generate_all_texts(residents_input):
     # - AIが止まっても記録は止めない（整えられない時は職員の言葉のまま残す）
     NO_RECORD = "（職員からの記録なし）"
 
+    plans = load_plans()
     results = []
     for r in residents_input:
         staff_words = (r.get("staff_words") or "").strip()
+        plan_text = plan_words(plan_for(plans, r["name"], report_date)) if report_date else ""
 
         # 職員の言葉が無い時はAIに書かせない（空欄を作文で埋めない）
         if not staff_words:
@@ -106,6 +147,16 @@ def generate_all_texts(residents_input):
 - 分からない事は書かない。足りない事は、文とは別に「足りない事」として挙げる
 - 言い回し・敬語（〜されました等）・句読点を整えるだけにする。決まり文句で水増ししない
 - 利用者は「ご本人」と書き、名前は出さない
+- 下の「計画の言葉」（個別支援計画）は、支援の根拠の一句を付けるためだけに使う
+  形：「（本人の様子・傾向か目的）ため、（職員の言葉にある支援）した。」
+  例：「夜寝るのが遅いことが多いため、早めの入浴と就寝をお声がけした。」
+- 根拠の一句は、職員の言葉にある支援が計画のどれかに当てはまる時だけ付ける。当てはまらなければ付けない
+- 計画にある支援でも、職員の言葉に無ければ「行った」と書かない（計画は予定であって事実ではない）
+- 計画の項目名（「目標1に基づき」など）は引かない。病名・診断名は文に書かない
+- 計画に書いていない様子や傾向を足さない
+
+計画の言葉：
+{plan_text or "（該当する計画なし）"}
 
 参考（職員が画面で選んだ値。文に入れてよいのは×がある時だけ）：
 {chr(10).join(facts)}
@@ -368,6 +419,8 @@ if _prev_date is not None and (_prev_date != report_date or _prev_home != home_n
 
 st.markdown("---")
 
+PLANS = load_plans()
+
 with st.form(f"report_form_{home_name}"):
     residents_input = []
     for name in cfg["residents"]:
@@ -394,6 +447,16 @@ with st.form(f"report_form_{home_name}"):
             med_n = dc2.checkbox("昼 ", value=med_default_n, key=f"dn_{home_name}_{name}")
             med_e = dc3.checkbox("夕 ", value=True, key=f"de_{home_name}_{name}")
 
+        _plan = plan_for(PLANS, name, report_date)
+        if _plan:
+            with st.expander(f"📄 個別支援計画（{_plan['start']}〜{_plan['end']}）の支援内容を見る"):
+                for g in _plan["goals"]:
+                    st.markdown(f"**{g['goal']}**")
+                    for sp in g["support"]:
+                        st.markdown(f"- {sp}")
+        else:
+            st.caption("この日付の個別支援計画は登録されていません")
+
         staff_words = st.text_area(
             "職員の言葉（実際に見たこと・聞いたこと・した支援をそのまま）",
             value="",
@@ -419,7 +482,7 @@ with st.form(f"report_form_{home_name}"):
 if submitted:
     weekday = WEEKDAYS[report_date.weekday()]
     with st.spinner("職員の言葉を日報の文に整えています..."):
-        results = generate_all_texts(residents_input)
+        results = generate_all_texts(residents_input, report_date)
         for r, res in zip(residents_input, results):
             r["generated_text"] = res["text"]
             r["missing"] = res["missing"]
