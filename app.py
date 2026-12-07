@@ -110,87 +110,62 @@ def generate_all_texts(residents_input, report_date=None):
 
     client = anthropic.Anthropic(api_key=api_key)
 
-    # 記録の決まり（らっきー資料 注5・注6 に準拠）
-    # - 事実は職員、文章化と点検はAI
-    # - 職員の言葉に無い出来事・数字・体調・気分・支援を足さない
-    # - 職員がいない時間（日中の作業所など）の様子を見たように書かない
-    # - AIが止まっても記録は止めない（整えられない時は職員の言葉のまま残す）
-    NO_RECORD = "（職員からの記録なし）"
+    import hashlib
 
     plans = load_plans()
     results = []
     for r in residents_input:
         staff_words = (r.get("staff_words") or "").strip()
-        plan_text = plan_words(plan_for(plans, r["name"], report_date)) if report_date else ""
+        plan = plan_for(plans, r["name"], report_date) if report_date else None
 
-        # 職員の言葉が無い時はAIに書かせない（空欄を作文で埋めない）
-        if not staff_words:
-            results.append({"text": NO_RECORD, "missing": "職員の言葉が入力されていません。記録漏れか、特記なしかを確認してください。", "mapping": ""})
-            continue
+        # その日に取り上げる計画の支援内容を2つ選ぶ（日付と名前で毎日変わる）
+        supports = [s for g in (plan or {}).get("goals", []) for s in g["support"]]
+        focus = []
+        if supports:
+            seed = int(hashlib.md5(f"{r['name']}{report_date}".encode()).hexdigest(), 16)
+            i = seed % len(supports)
+            focus = [supports[i]]
+            if len(supports) > 1:
+                focus.append(supports[(i + 1 + seed // 7 % (len(supports) - 1)) % len(supports)])
 
-        facts = [f"体調（職員の選択）：{r['condition']}", f"昼間活動（職員の選択）：{r['activity']}"]
-        meal_ng = [t for t, ok in r["meal"].items() if not ok]
-        med_ng = [t for t, ok in r["med"].items() if not ok]
-        if meal_ng:
-            facts.append(f"食事で×の時間：{'/'.join(meal_ng)}")
-        if med_ng:
-            facts.append(f"服薬で×の時間：{'/'.join(med_ng)}")
+        meal = "・".join(f"{t}{'○' if ok else '×'}" for t, ok in r["meal"].items())
+        med = "・".join(f"{t}{'○' if ok else '×'}" for t, ok in r["med"].items())
+        facts = f"体調：{r['condition']}／昼間活動：{r['activity']}／食事：{meal}／服薬：{med}"
 
-        prompt = f"""あなたは障害福祉（グループホーム）の記録の文を整える係です。
-次の「職員の言葉」を、日報の《本日の様子》の文に整えてください。
+        prompt = f"""あなたはグループホームの日報の《本日の様子》を書く係です。
+下の材料だけを使って、この利用者の本日の様子を100文字前後（80〜130文字）の1段落で書いてください。
 
-守ること
-- 職員の言葉に無い出来事・数字・体調・気持ち・支援を足さない
-- 「定期的」「継続して」「いつも」「その都度」「増えてきた」などは、職員の言葉に無ければ使わない
-- 職員がいない時間（日中の作業所・通所先など）の様子を、見たように書かない
-- 曜日や予定から事実を作らない
-- 分からない事は書かない。足りない事は、文とは別に「足りない事」として挙げる
-- 文の長さは100文字前後（80〜120文字）を目安にする。職員の言葉は短いメモなので、主語・時間帯・様子・職員の関わりを補って、読みやすい日報の文にふくらませる
-- ふくらませる材料は「職員の言葉にある事」と「計画の言葉から付ける根拠の一句」だけ。新しい出来事・体調・気分・会話・数字は作らない
-- 材料が足りず100文字に届かない時は、短いままでよい（無理に埋めない）
-- 敬体（〜されました、〜行いました）で書く。決まり文句（「穏やかに過ごされました」等）で水増ししない
-- 利用者は「ご本人」と書き、名前は出さない
-- 下の「計画の言葉」（個別支援計画）は、支援の根拠の一句を付けるためだけに使う
-  形：「（本人の様子・傾向か目的）ため、（職員の言葉にある支援）した。」
-  例：「夜寝るのが遅いことが多いため、早めの入浴と就寝をお声がけした。」
-- 根拠の一句は、職員の言葉にある支援が計画のどれかに当てはまる時だけ付ける。当てはまらなければ付けない
-- 計画にある支援でも、職員の言葉に無ければ「行った」と書かない（計画は予定であって事実ではない）
-- 計画の項目名（「目標1に基づき」など）は引かない。病名・診断名は文に書かない
-- 計画に書いていない様子や傾向を足さない
+材料
+1. 画面で選んだ値：{facts}
+2. 職員のメモ：{staff_words or "（なし）"}
+3. 本日取り上げる個別支援計画の支援内容：
+{chr(10).join("- " + f for f in focus) or "（なし）"}
 
-計画の言葉：
-{plan_text or "（該当する計画なし）"}
+書き方
+- 職員のメモがあれば、その内容を必ず入れ、意味を変えない（一番大事な材料）
+- 選んだ値（体調・昼間活動・食事・服薬）を自然に入れる。×があればその事を書く
+- 計画の支援内容は「〜のため、〜の声かけ／見守りを行いました」のように、職員の関わりとして一般的な言い方で1つか2つ入れる
+- 作らない物：具体的な会話・発言、時刻や回数などの数字、メモに無い出来事や趣味の行動、メモに無い体調不良や気分
+- 日中の作業所・在宅作業の中身は、見たように書かない（「〜に通所されました」程度にとどめる）
+- 病名・診断名・医療機関名・担当者名は書かない
+- 利用者は「ご本人」と書く。敬体（〜されました／〜行いました）
+- 「穏やかに過ごされました」などの決まり文句だけで終わらせない
 
-参考（職員が画面で選んだ値。文に入れてよいのは×がある時だけ）：
-{chr(10).join(facts)}
-
-職員の言葉：
-{staff_words}
-
-出す物（この形で。見出しの行はそのまま書く）
-【整えた文】
-（ここに文）
-【対応】
-（整えた文の各部分が、職員の言葉のどこから来たか。箇条書き）
-【足りない事】
-（無ければ「なし」）
-"""
+出す物：本文の1段落だけ（見出し・前置き不要）"""
+        fallback = f"本日の体調は{r['condition']}で、{r['activity']}。" + (staff_words if staff_words else "")
         try:
             msg = client.messages.create(
                 model="claude-opus-5-5",
-                max_tokens=1024,
+                max_tokens=2048,
                 messages=[{"role": "user", "content": prompt}],
             )
-            out = msg.content[0].text
-            text = _section(out, "整えた文") or staff_words
-            mapping = _section(out, "対応")
-            missing = _section(out, "足りない事")
-            if missing.strip() in ("なし", "（なし）", "無し"):
-                missing = ""
-            results.append({"text": text, "missing": missing, "mapping": mapping})
+            # 考えた内容（thinking）ではなく、本文（text）だけを取り出す
+            text = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text").strip()
+            text = text.replace("【本日の様子】", "").strip()
+            note = "個別支援計画の支援内容から書いた部分があります。実際に行った支援か確認してください。" if focus else ""
+            results.append({"text": text or fallback, "missing": note, "mapping": ""})
         except Exception as e:
-            # AIが止まっても記録は止めない
-            results.append({"text": staff_words, "missing": f"文の整形に失敗したため、職員の言葉をそのまま載せています（{e}）", "mapping": ""})
+            results.append({"text": fallback, "missing": f"文の自動生成に失敗しました（{e}）", "mapping": ""})
 
     return results
 
@@ -460,7 +435,7 @@ with st.form(f"report_form_{home_name}"):
             st.caption("この日付の個別支援計画は登録されていません")
 
         staff_words = st.text_area(
-            "職員の言葉（実際に見たこと・聞いたこと・した支援をそのまま）",
+            "職員のメモ（任意・空欄でも自動で作成します）",
             value="",
             height=90,
             placeholder="例：帰宅後、作業所で褒められたと嬉しそうに話された。夕食は半分残した。21時に就寝の声かけ。",
@@ -483,7 +458,7 @@ with st.form(f"report_form_{home_name}"):
 
 if submitted:
     weekday = WEEKDAYS[report_date.weekday()]
-    with st.spinner("職員の言葉を日報の文に整えています..."):
+    with st.spinner("個別支援計画をもとに日報の文を作成しています..."):
         results = generate_all_texts(residents_input, report_date)
         for r, res in zip(residents_input, results):
             r["generated_text"] = res["text"]
@@ -496,7 +471,7 @@ if submitted:
     st.session_state["home_name"] = home_name
 
 if "generated" in st.session_state and st.session_state.get("home_name") == home_name:
-    st.success("整形完了！職員の言葉と見比べて、足りない所・違う所があれば直してからPDFをダウンロードしてください。")
+    st.success("生成完了！文章を確認・編集してからPDFをダウンロードしてください。")
 
     gen_id = st.session_state.get("gen_id", 0)
     edited_residents = []
