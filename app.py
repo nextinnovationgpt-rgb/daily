@@ -28,7 +28,7 @@ WEEKDAYS = ["月", "火", "水", "木", "金", "土", "日"]
 HOME_CONFIG = {
     "ネクスト": {
         "title": "グループホーム　ネクスト　日報",
-        "residents": ["細川隆希", "武長笑美"],
+        "residents": ["細川隆希", "武長笑美", "中島皆奈美"],
         "empty_slots": [],
         "day_staff": "",
         "night_staff": "坂口・寺岡",
