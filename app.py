@@ -177,7 +177,7 @@ def generate_all_texts(residents_input, report_date=None):
 """
         try:
             msg = client.messages.create(
-                model="claude-sonnet-4-5",
+                model="claude-opus-5-5",
                 max_tokens=1024,
                 temperature=0.4,
                 messages=[{"role": "user", "content": prompt}],
