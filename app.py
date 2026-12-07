@@ -290,7 +290,10 @@ def build_pdf(date_obj, weekday, cfg, residents_data, special):
                  check_cell(r.get("yousu", True)),
                  Paragraph("した" if r.get("yousu", True) else "してない", style(8, color=colors.gray)), "", "", "", ""],
             ], colWidths=[13*mm, 6*mm, 5*mm, 6*mm, 5*mm, 6*mm, 5*mm],
-               style=[("SPAN", (2, 2), (6, 2)), ("SPAN", (2, 3), (6, 3))])],
+               rowHeights=[5*mm]*4,
+               style=[("SPAN", (2, 2), (6, 2)), ("SPAN", (2, 3), (6, 3)),
+                      ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                      ("VALIGN", (0, 0), (-1, -1), "MIDDLE")])],
             [Spacer(1, 4)],
             [Paragraph(f"昼間活動　{r['activity']}", style(8, color=colors.HexColor("#444444")))],
         ]
