@@ -130,7 +130,9 @@ def generate_all_texts(residents_input, report_date=None):
 
         meal = "・".join(f"{t}{'○' if ok else '×'}" for t, ok in r["meal"].items())
         med = "・".join(f"{t}{'○' if ok else '×'}" for t, ok in r["med"].items())
-        facts = f"体調：{r['condition']}／昼間活動：{r['activity']}／食事：{meal}／服薬：{med}"
+        kk = r.get("koekake", True); ys = r.get("yousu", True)
+        facts = (f"体調：{r['condition']}／昼間活動：{r['activity']}／食事：{meal}／服薬：{med}"
+                 f"／声掛け：{'した' if kk else 'してない'}／様子確認：{'した' if ys else 'してない'}")
 
         prompt = f"""あなたはグループホームの日報の《本日の様子》を書く係です。
 下の材料だけを使って、この利用者の本日の様子を100文字前後（80〜130文字）の1段落で書いてください。
@@ -144,7 +146,10 @@ def generate_all_texts(residents_input, report_date=None):
 書き方
 - 職員のメモがあれば、その内容を必ず入れ、意味を変えない（一番大事な材料）
 - 選んだ値（体調・昼間活動・食事・服薬）を自然に入れる。×があればその事を書く
-- 計画の支援内容は「〜のため、〜の声かけ／見守りを行いました」のように、職員の関わりとして一般的な言い方で1つか2つ入れる
+- 計画の支援内容は、職員の関わりとして一般的な言い方で1つか2つ入れる。ただし
+  ・声掛けが「した」の時だけ「声かけを行いました」と書ける。「してない」なら声かけをしたと書かない
+  ・様子確認が「した」の時だけ「様子を確認しました／見守りました」と書ける。「してない」なら書かない
+  ・両方「してない」なら、計画の支援を行ったとは書かない
 - 作らない物：具体的な会話・発言、時刻や回数などの数字、メモに無い出来事や趣味の行動、メモに無い体調不良や気分
 - 日中の作業所・在宅作業の中身は、見たように書かない（「〜に通所されました」程度にとどめる）
 - 病名・診断名・医療機関名・担当者名は書かない
@@ -278,7 +283,14 @@ def build_pdf(date_obj, weekday, cfg, residents_data, special):
                  check_cell(med["朝"]), Paragraph("朝", style(8, color=colors.gray)),
                  check_cell(med["昼"]), Paragraph("昼", style(8, color=colors.gray)),
                  check_cell(med["夕"]), Paragraph("夕", style(8, color=colors.gray))],
-            ], colWidths=[10*mm, 6*mm, 5*mm, 6*mm, 5*mm, 6*mm, 5*mm])],
+                [Paragraph("声掛け", style(8, color=colors.gray)),
+                 check_cell(r.get("koekake", True)),
+                 Paragraph("した" if r.get("koekake", True) else "してない", style(8, color=colors.gray)), "", "", "", ""],
+                [Paragraph("様子確認", style(8, color=colors.gray)),
+                 check_cell(r.get("yousu", True)),
+                 Paragraph("した" if r.get("yousu", True) else "してない", style(8, color=colors.gray)), "", "", "", ""],
+            ], colWidths=[13*mm, 6*mm, 5*mm, 6*mm, 5*mm, 6*mm, 5*mm],
+               style=[("SPAN", (2, 2), (6, 2)), ("SPAN", (2, 3), (6, 3))])],
             [Spacer(1, 4)],
             [Paragraph(f"昼間活動　{r['activity']}", style(8, color=colors.HexColor("#444444")))],
         ]
@@ -423,6 +435,8 @@ with st.form(f"report_form_{home_name}"):
             med_m = dc1.checkbox("朝 ", value=med_default_m, key=f"dm_{home_name}_{name}")
             med_n = dc2.checkbox("昼 ", value=med_default_n, key=f"dn_{home_name}_{name}")
             med_e = dc3.checkbox("夕 ", value=True, key=f"de_{home_name}_{name}")
+            koekake = st.radio("**声掛け**", ["した", "してない"], index=0, horizontal=True, key=f"kk_{home_name}_{name}")
+            yousu = st.radio("**様子確認**", ["した", "してない"], index=0, horizontal=True, key=f"ys_{home_name}_{name}")
 
         _plan = plan_for(PLANS, name, report_date)
         if _plan:
@@ -449,6 +463,8 @@ with st.form(f"report_form_{home_name}"):
             "recorder": recorder,
             "meal": {"朝": meal_m, "昼": meal_n, "夕": meal_e},
             "med": {"朝": med_m, "昼": med_n, "夕": med_e},
+            "koekake": koekake == "した",
+            "yousu": yousu == "した",
             "staff_words": staff_words,
         })
         st.markdown("---")
