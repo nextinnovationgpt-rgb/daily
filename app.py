@@ -179,7 +179,6 @@ def generate_all_texts(residents_input, report_date=None):
             msg = client.messages.create(
                 model="claude-opus-5-5",
                 max_tokens=1024,
-                temperature=0.4,
                 messages=[{"role": "user", "content": prompt}],
             )
             out = msg.content[0].text
